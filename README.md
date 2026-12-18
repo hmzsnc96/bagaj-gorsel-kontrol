@@ -24,6 +24,8 @@ Model dosyaları (`modeller/`) depoda yoktur (eğitim verisinden üretilir). Ya 
 
 ## Günlük kullanım: toplu kontrol
 
+**Web (kurulum yok):** https://hmzsnc96.github.io/bagaj-gorsel-kontrol/ — fotoğrafları/klasörleri sürükleyin, *Kontrol et* → *Excel'i indir*. Model tarayıcıda çalışır (CLIP ViT-B/16, ilk açılışta ~85 MB iner), **fotoğraflar bilgisayardan çıkmaz.** Sınıflandırıcı ağırlıkları `docs/model.json`.
+
 **En kolay yol (Mac):** Fotoğrafları `FOTOĞRAFLAR` klasörüne atın — her hasar dosyası bir alt klasörde (adında dosya no, ör. `DIYVF17548 AHMET YILMAZ`) ya da dosya no fotoğraf adında olacak şekilde. Sonra **`Kontrol Et.command`** dosyasına çift tıklayın; Excel kendiliğinden açılır.
 
 **Tarayıcı ön yüzü:** `.venv/bin/python app.py` → tarayıcıda http://127.0.0.1:8765 açın, mailleri sürükleyin, *Kontrol et* → *Excel'i indir*.

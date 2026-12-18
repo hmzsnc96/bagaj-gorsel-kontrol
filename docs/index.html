@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bagaj Fotoğraf Kontrol</title>
+<style>
+  body { font: 15px/1.5 -apple-system, system-ui, "Segoe UI", sans-serif; color:#1d1d1b; max-width:760px; margin:48px auto; padding:0 20px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .gri { color:#6b6b66; }
+  #alan { display:block; border:2px dashed #c9c9c4; border-radius:10px; padding:40px; text-align:center; color:#6b6b66; cursor:pointer; margin:24px 0 0; }
+  #alan.ust { border-color:#1f4fd1; background:#f3f6fe; }
+  button, a.btn { font:inherit; padding:10px 18px; border-radius:8px; border:0; background:#1d1d1b; color:#fff; cursor:pointer; text-decoration:none; display:inline-block; }
+  button:disabled { opacity:.4; cursor:default; }
+  .satir { display:flex; gap:12px; align-items:center; margin:16px 0; }
+  .sayilar { display:flex; gap:12px; margin:28px 0 16px; }
+  .sayi { flex:1; padding:14px; border-radius:8px; background:#f4f4f2; }
+  .sayi b { display:block; font-size:26px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  td { padding:8px 6px; border-top:1px solid #ececea; vertical-align:top; }
+  .k { color:#1f7a3a; } .r { color:#b3261e; } .i { color:#8a6200; }
+  input { display:none; }
+</style>
+</head>
+<body>
+<h1>Hasarlı bagaj fotoğraf kontrolü</h1>
+<div class="gri">Fotoğraflar bilgisayarınızdan çıkmaz; kontrol bu tarayıcının içinde yapılır.</div>
+
+<label id="alan">
+  Fotoğrafları veya klasörleri buraya sürükleyin<br>
+  <span class="gri">Her hasar dosyası bir klasörde (adında dosya no, ör. DIYVF17548) ya da dosya no fotoğraf adında olsun.<br>Tıklayıp klasör de seçebilirsiniz.</span>
+  <input type="file" id="sec" webkitdirectory multiple>
+</label>
+
+<div class="satir">
+  <button id="btn" disabled>Kontrol et</button>
+  <span id="durum" class="gri"></span>
+</div>
+<div id="sonuc"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+<script type="module">
+import { AutoProcessor, CLIPVisionModelWithProjection, RawImage } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
+
+const MODEL_ID = 'Xenova/clip-vit-base-patch16';
+const ID = /([A-Z]{3}\s?V[A-Z]?\s?\d{5})/i;
+const GORSEL = /\.(jpe?g|png)$/i;
+const $ = id => document.getElementById(id);
+let secilen = [];   // {file, yol}
+
+// ---------- Dosya seçme / sürükleme (klasörler dahil) ----------
+function ekle(liste) {
+  secilen = liste.filter(x => GORSEL.test(x.file.name));
+  $('durum').textContent = `${secilen.length} fotoğraf seçildi`;
+  $('btn').disabled = !secilen.length;
+}
+$('sec').onchange = e => ekle([...e.target.files].map(f => ({ file: f, yol: f.webkitRelativePath || f.name })));
+const alan = $('alan');
+alan.ondragover = e => { e.preventDefault(); alan.classList.add('ust'); };
+alan.ondragleave = () => alan.classList.remove('ust');
+alan.ondrop = async e => {
+  e.preventDefault(); alan.classList.remove('ust');
+  const girdiler = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry()).filter(Boolean);
+  const out = [];
+  async function gez(en, yol) {
+    if (en.isFile) out.push({ file: await new Promise(r => en.file(r)), yol: yol + en.name });
+    else {
+      const okuyucu = en.createReader();
+      let parca; do { parca = await new Promise(r => okuyucu.readEntries(r)); for (const c of parca) await gez(c, yol + en.name + '/'); } while (parca.length);
+    }
+  }
+  for (const g of girdiler) await gez(g, '');
+  ekle(out);
+};
+
+// ---------- Model ----------
+let model, processor, W;
+async function yukle() {
+  if (model) return;
+  $('durum').textContent = 'Model yükleniyor (ilk seferde ~85 MB, sonra önbellekten)…';
+  W = await (await fetch('model.json')).json();
+  processor = await AutoProcessor.from_pretrained(MODEL_ID);
+  model = await CLIPVisionModelWithProjection.from_pretrained(MODEL_ID, { dtype: 'q8' });
+}
+function olasilik(m, x) {
+  const z = m.w.map((w, i) => w.reduce((s, wi, j) => s + wi * x[j], m.b[i]));
+  const mx = Math.max(...z), e = z.map(v => Math.exp(v - mx)), t = e.reduce((a, b) => a + b);
+  return e.map(v => v / t);
+}
+async function tahmin(file) {
+  const img = await RawImage.fromBlob(file);
+  const { image_embeds } = await model(await processor(img));
+  const v = Array.from(image_embeds.data), n = Math.hypot(...v), x = v.map(a => a / n);
+  const ps = olasilik(W.sahne, x), pe = olasilik(W.etiket, x);
+  const enb = p => p.indexOf(Math.max(...p));
+  return {
+    sahne: W.sahne.siniflar[enb(ps)], sahne_g: Math.max(...ps),
+    etiket: W.etiket.siniflar[enb(pe)], etiket_g: Math.max(...pe),
+    p_yer: W.yer_ok.reduce((s, c) => s + ps[W.sahne.siniflar.indexOf(c)], 0),
+    p_etiket: pe[W.etiket.siniflar.indexOf('bagajla_birlikte')],
+  };
+}
+
+// ---------- Karar (kontrol_et.py ile aynı kural) ----------
+function karar(t, numarasiz) {
+  const { alt, ust } = W.esik;
+  const yer = Math.max(...t.map(x => x.p_yer)), etk = Math.max(...t.map(x => x.p_etiket));
+  const m = [];
+  if (yer < alt) m.push('Uçak tarafında (konveyör/apron) çekilmiş fotoğraf yok. Bagajı konveyör üzerinde çekip tekrar gönderin.');
+  if (etk < alt) m.push(t.some(x => x.etiket === 'yetersiz')
+    ? 'Etiket çok yakından çekilmiş veya okunmuyor; hangi bagaja ait olduğu anlaşılmıyor. Etiketi bagaja takılıyken, bagajla aynı karede çekin.'
+    : 'Hiçbir fotoğrafta bagaj etiketi görünmüyor. Etiketi bagajla aynı karede çekin.');
+  if (numarasiz) return ['INSAN', ['Hasar dosyası numarası bulunamadı', ...m]];
+  if (m.length) return ['RED', m];
+  const n = [];
+  if (yer < ust) n.push(`uçak tarafı fotoğrafından emin değil (%${Math.round(yer * 100)})`);
+  if (etk < ust) n.push(`etiket+bagaj fotoğrafından emin değil (%${Math.round(etk * 100)})`);
+  return n.length ? ['INSAN', n] : ['KABUL', []];
+}
+
+function dosyaNo(yol) {
+  const parca = yol.split('/');
+  for (let i = parca.length - 1; i >= 0; i--) { const m = parca[i].match(ID); if (m) return [m[1].replace(/\s/g, '').toUpperCase(), false]; }
+  return ['NUMARASIZ - ' + (parca.length > 1 ? parca[parca.length - 2] : parca[0]), true];
+}
+
+// ---------- Çalıştır ----------
+let satirlar = [];
+$('btn').onclick = async () => {
+  $('btn').disabled = true; $('sonuc').innerHTML = '';
+  try {
+    await yukle();
+    const gruplar = new Map();
+    for (const s of secilen) { const [no, nz] = dosyaNo(s.yol); if (!gruplar.has(no)) gruplar.set(no, { nz, fotolar: [] }); gruplar.get(no).fotolar.push(s); }
+    let i = 0; satirlar = [];
+    for (const [no, g] of gruplar) {
+      const t = [];
+      for (const f of g.fotolar) { $('durum').textContent = `Kontrol ediliyor… ${++i}/${secilen.length}`; t.push({ ...(await tahmin(f.file)), yol: f.yol }); }
+      const [k, gerekce] = karar(t, g.nz);
+      satirlar.push({ no, karar: k, gerekce, t });
+    }
+    const sira = { INSAN: 0, RED: 1, KABUL: 2 };
+    satirlar.sort((a, b) => sira[a.karar] - sira[b.karar] || a.no.localeCompare(b.no));
+    $('durum').textContent = '';
+    goster();
+  } catch (e) { $('durum').textContent = 'Hata: ' + e.message; console.error(e); }
+  $('btn').disabled = false;
+};
+
+const AD = { KABUL: ['Kabul', 'k'], RED: ['Red', 'r'], INSAN: ['İnsan baksın', 'i'] };
+function goster() {
+  const say = k => satirlar.filter(s => s.karar === k).length;
+  $('sonuc').innerHTML = `
+    <div class="sayilar">
+      <div class="sayi"><b class="k">${say('KABUL')}</b>Kabul</div>
+      <div class="sayi"><b class="r">${say('RED')}</b>Red</div>
+      <div class="sayi"><b class="i">${say('INSAN')}</b>İnsan baksın</div>
+    </div>
+    <p><button id="excel">Excel'i indir</button> <span class="gri">&nbsp;“İnsan baksın” satırlarına kararı Excel'de girin.</span></p>
+    <table>${satirlar.map(s => `<tr><td><b>${esc(s.no)}</b><br><span class="gri">${s.t.length} foto</span></td>
+      <td class="${AD[s.karar][1]}">${AD[s.karar][0]}</td><td class="gri">${esc(s.gerekce.join(' '))}</td></tr>`).join('')}</table>`;
+  $('excel').onclick = excel;
+}
+
+// ---------- Excel ----------
+async function excel() {
+  const wb = new ExcelJS.Workbook();
+  const dolgu = r => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: r } });
+  const RENK = { INSAN: 'FFFFF4CC', RED: 'FFFBE3E1', KABUL: 'FFE3F2E6' };
+  const AD2 = { INSAN: 'İNSAN BAKSIN', RED: 'RED', KABUL: 'KABUL' };
+
+  const ws = wb.addWorksheet('Kontrol', { views: [{ state: 'frozen', ySplit: 1 }] });
+  ws.columns = [
+    { header: 'Dosya no', width: 22 }, { header: 'Foto sayısı', width: 10 }, { header: 'Model kararı', width: 15 },
+    { header: 'Model gerekçesi / eksik', width: 60 }, { header: 'KULLANICI KARARI', width: 18 },
+    { header: "Handling'e mesaj", width: 60 }, { header: 'Not', width: 25 }];
+  for (const s of satirlar) {
+    const r = ws.addRow([s.no, s.t.length, AD2[s.karar], s.gerekce.join('; '), s.karar === 'INSAN' ? '' : s.karar, s.karar === 'RED' ? s.gerekce.join(' ') : '', '']);
+    r.eachCell({ includeEmpty: true }, c => { c.fill = dolgu(RENK[s.karar]); c.alignment = { vertical: 'top', wrapText: true }; });
+    if (s.karar === 'INSAN') r.getCell(5).fill = dolgu('FFFFD54F');
+    r.getCell(5).dataValidation = { type: 'list', allowBlank: true, formulae: ['"KABUL,RED"'] };
+  }
+  ws.getRow(1).eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = dolgu('FF1F2937'); });
+  ws.autoFilter = 'A1:G1';
+
+  const fs = wb.addWorksheet('Fotoğraf detayı', { views: [{ state: 'frozen', ySplit: 1 }] });
+  fs.columns = [
+    { header: 'Dosya no', width: 22 }, { header: 'Fotoğraf', width: 45 }, { header: 'Yer (model)', width: 15 }, { header: 'Güven', width: 8 },
+    { header: 'Etiket (model)', width: 17 }, { header: 'Güven', width: 8 }, { header: 'DOĞRU YER (yanlışsa seçin)', width: 24 },
+    { header: 'DOĞRU ETİKET (yanlışsa seçin)', width: 26 }, { header: 'P(uçak tarafı)', width: 12 }, { header: 'P(etiket bagajla)', width: 14 }];
+  for (const s of satirlar) for (const t of s.t) {
+    const r = fs.addRow([s.no, t.yol, t.sahne, +t.sahne_g.toFixed(2), t.etiket, +t.etiket_g.toFixed(2), '', '', +t.p_yer.toFixed(3), +t.p_etiket.toFixed(3)]);
+    r.getCell(7).dataValidation = { type: 'list', allowBlank: true, formulae: ['"konveyor,ucak_apron,terminal_bandi,ic_mekan,belge,belirsiz"'] };
+    r.getCell(8).dataValidation = { type: 'list', allowBlank: true, formulae: ['"bagajla_birlikte,cok_yakin,okunmuyor,yok"'] };
+    r.getCell(7).fill = r.getCell(8).fill = dolgu('FFE8F0FE');
+  }
+  fs.getRow(1).font = { bold: true };
+  fs.getCell('G1').fill = fs.getCell('H1').fill = dolgu('FF1F4FD1');
+  fs.getCell('G1').font = fs.getCell('H1').font = { bold: true, color: { argb: 'FFFFFFFF' } };
+
+  const ac = wb.addWorksheet('Nasıl doldurulur');
+  ac.getColumn(1).width = 110;
+  ['NASIL DOLDURULUR', '',
+   '1) Kontrol sayfası: sarı "İNSAN BAKSIN" satırlarında KULLANICI KARARI sütununu seçin (KABUL / RED).',
+   '   Model yanlış karar verdiyse KULLANICI KARARI\'nı değiştirin; Not sütununa kısa sebep yazabilirsiniz.', '',
+   '2) Fotoğraf detayı: sadece modelin YANLIŞ bildiği fotoğraflarda mavi sütunları doldurun.',
+   '   DOĞRU YER:    konveyor | ucak_apron | terminal_bandi | ic_mekan | belge | belirsiz (yakın çekim)',
+   '   DOĞRU ETİKET: bagajla_birlikte | cok_yakin (bagaj tanınmıyor) | okunmuyor | yok', '',
+   '3) Doldurulan Excel modeli yeniden eğitmek için kullanılır.'].forEach(t => ac.addRow([t]));
+  ac.getCell('A1').font = { bold: true, size: 14 };
+
+  const buf = await wb.xlsx.writeBuffer();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  a.download = `bagaj_kontrol_${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.xlsx`;
+  a.click();
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
+</script>
+</body>
+</html>
