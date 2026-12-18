@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>Bagaj Kontrol</title>
+<style>
+  body { font: 15px/1.5 -apple-system, system-ui, "Segoe UI", sans-serif; color:#1d1d1b; max-width:760px; margin:48px auto; padding:0 20px; }
+  h1 { font-size:20px; margin:0 0 24px; }
+  #alan { border:2px dashed #c9c9c4; border-radius:10px; padding:40px; text-align:center; color:#6b6b66; cursor:pointer; }
+  #alan.ust { border-color:#1f4fd1; background:#f3f6fe; }
+  button, a.btn { font:inherit; padding:10px 18px; border-radius:8px; border:0; background:#1d1d1b; color:#fff; cursor:pointer; text-decoration:none; display:inline-block; }
+  button:disabled { opacity:.4; cursor:default; }
+  .satir { display:flex; gap:12px; align-items:center; margin:16px 0; }
+  .sayilar { display:flex; gap:12px; margin:28px 0 16px; }
+  .sayi { flex:1; padding:14px; border-radius:8px; background:#f4f4f2; }
+  .sayi b { display:block; font-size:26px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  td { padding:8px 6px; border-top:1px solid #ececea; vertical-align:top; }
+  .k { color:#1f7a3a; } .r { color:#b3261e; } .i { color:#8a6200; }
+  .gri { color:#6b6b66; }
+  input { display:none; }
+</style>
+</head>
+<body>
+<h1>Hasarlı bagaj toplu kontrol</h1>
+
+<label id="alan">
+  Outlook'tan mailleri buraya sürükleyin<br><span class="gri">veya tıklayıp seçin (.msg, .eml, fotoğraf)</span>
+  <input type="file" id="sec" multiple accept=".msg,.eml,.jpg,.jpeg,.png,.pdf">
+</label>
+
+<div class="satir">
+  <button id="btn" disabled>Kontrol et</button>
+  <span id="durum" class="gri"></span>
+</div>
+
+<div id="sonuc"></div>
+
+<script>
+let dosyalar = [];
+const alan = document.getElementById('alan'), sec = document.getElementById('sec'),
+      btn = document.getElementById('btn'), durum = document.getElementById('durum'), sonuc = document.getElementById('sonuc');
+
+function ekle(list) { dosyalar = [...list]; durum.textContent = `${dosyalar.length} dosya seçildi`; btn.disabled = !dosyalar.length; }
+sec.onchange = () => ekle(sec.files);
+alan.ondragover = e => { e.preventDefault(); alan.classList.add('ust'); };
+alan.ondragleave = () => alan.classList.remove('ust');
+alan.ondrop = e => { e.preventDefault(); alan.classList.remove('ust'); ekle(e.dataTransfer.files); };
+
+btn.onclick = async () => {
+  btn.disabled = true; sonuc.innerHTML = ''; durum.textContent = 'Kontrol ediliyor…';
+  const fd = new FormData(); dosyalar.forEach(f => fd.append('dosyalar', f));
+  try {
+    const r = await fetch('/kontrol', { method: 'POST', body: fd }), j = await r.json();
+    if (!r.ok) throw new Error(j.hata || 'Hata');
+    durum.textContent = '';
+    const ad = { KABUL: ['Kabul', 'k'], RED: ['Red', 'r'], INSAN: ['İnsan baksın', 'i'] };
+    sonuc.innerHTML = `
+      <div class="sayilar">
+        <div class="sayi"><b class="k">${j.ozet.KABUL}</b>Kabul</div>
+        <div class="sayi"><b class="r">${j.ozet.RED}</b>Red</div>
+        <div class="sayi"><b class="i">${j.ozet.INSAN}</b>İnsan baksın</div>
+      </div>
+      <p><a class="btn" href="${j.excel}">Excel'i indir</a>
+         <span class="gri">&nbsp; “İnsan baksın” satırlarına kararı Excel'de girin.</span></p>
+      <table>${j.satirlar.map(s => `<tr>
+        <td><b>${esc(s.no)}</b><br><span class="gri">${s.foto_sayisi} foto</span></td>
+        <td class="${ad[s.karar][1]}">${ad[s.karar][0]}</td>
+        <td class="gri">${esc(s.gerekce.join(' '))}</td></tr>`).join('')}</table>`;
+  } catch (e) { durum.textContent = 'Hata: ' + e.message; }
+  btn.disabled = false;
+};
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' })[c]); }
+</script>
+</body>
+</html>

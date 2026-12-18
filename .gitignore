@@ -1,0 +1,30 @@
+# --- KİŞİSEL VERİ: asla depoya girmez (yolcu adları, etiketler, tutanaklar) ---
+GORSELLER/
+*.zip
+cikti/
+yolo_veri/
+etiketler.json
+gorsel_etiketleri.csv
+oneriler.json
+*.eml
+*.msg
+*.jpg
+*.jpeg
+*.png
+*.pdf
+*.heic
+*.xlsx
+
+# --- Veriden üretilen modeller ve büyük dosyalar ---
+modeller/
+*.pt
+*.joblib
+*.log
+
+# --- Ortam ---
+.venv/
+__pycache__/
+.DS_Store
+
+# Kontrol edilecek fotoğraflar (kişisel veri)
+FOTOĞRAFLAR/
