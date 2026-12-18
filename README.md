@@ -82,3 +82,15 @@ Fotoğraflar, etiket dosyaları, Excel çıktıları ve modeller `.gitignore` il
 ## Lisans notu
 
 `egit.py` Ultralytics YOLO (AGPL-3.0) kullanır. Canlı kullanımda varsayılan yöntem CLIP'tir (`open_clip`, MIT); YOLO kullanılacaksa lisans IT/hukuk onayı gerekir.
+
+## Sunucu (ör. Oracle Cloud Always Free)
+
+> Sunucu kurum dışındaysa KVKK onayı olmadan gerçek yolcu fotoğrafı işlemeyin.
+
+1. Ubuntu sunucuda: `curl -fsSL https://raw.githubusercontent.com/hmzsnc96/bagaj-gorsel-kontrol/main/deploy/sunucu_kurulum.sh | bash`
+2. Mac'ten modelleri kopyalayın:
+   ```bash
+   scp -i <anahtar> modeller/clip_sahne.joblib modeller/clip_etiket.joblib modeller/esikler.json ubuntu@<IP>:~/bagaj/modeller/
+   ssh -i <anahtar> ubuntu@<IP> sudo systemctl restart bagaj
+   ```
+3. Kullanım (SSH tüneli, sunucu internete açılmaz): `ssh -i <anahtar> -L 8765:127.0.0.1:8765 ubuntu@<IP>` → tarayıcıda http://localhost:8765
